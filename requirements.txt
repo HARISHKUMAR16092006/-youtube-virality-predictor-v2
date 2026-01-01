@@ -1,9 +1,5 @@
-fastapi
-uvicorn
-pandas
+streamlit
+joblib
 numpy
 scikit-learn
-joblib
-requests
-streamlit
 plotly

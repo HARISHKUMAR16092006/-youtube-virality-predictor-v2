@@ -1,36 +1,33 @@
 import streamlit as st
-import requests
+import joblib
+import numpy as np
 import plotly.graph_objects as go
-from PIL import Image
 
 # ---------------- PAGE CONFIG ----------------
 st.set_page_config(
     page_title="YouTube Virality Predictor",
-    layout="wide",
-    initial_sidebar_state="collapsed"
+    layout="wide"
 )
 
-BACKEND_URL = "http://127.0.0.1:9000/predict"
+# ---------------- LOAD MODEL ----------------
+MODEL_PATH = "../model/virality_model.pkl"
 
-# ---------------- STYLE ----------------
+try:
+    model = joblib.load(MODEL_PATH)
+except:
+    st.error("❌ Model file not found!")
+    st.stop()
+
+# ---------------- STYLES ----------------
 st.markdown("""
 <style>
 .main {background-color: #0e1117;}
-h1, h2, h3, h4, label {color: white;}
-.stButton>button {
-    background-color: #00c853;
-    color: black;
-    font-weight: bold;
-    font-size: 18px;
-    height: 50px;
-    border-radius: 8px;
-}
+h1, h2, h3 {color: white;}
+label {color: white;}
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------- HEADER ----------------
 st.title("📈 YouTube Virality Predictor")
-st.caption("AI-powered prediction for your video performance")
 
 # ---------------- INPUT SECTION ----------------
 st.subheader("🎯 Video Details")
@@ -39,98 +36,77 @@ col1, col2, col3 = st.columns(3)
 
 with col1:
     title = st.text_input("Video Title")
+    video_length = st.number_input("Video Length (seconds)", 10, 7200, 300)
     upload_hour = st.slider("Upload Hour", 0, 23, 18)
-    upload_day = st.selectbox("Upload Day", ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
 
 with col2:
-    subscribers = st.number_input("Channel Subscribers", min_value=0, value=10000)
-    monthly_uploads = st.slider("Videos Uploaded This Month", 1, 60, 8)
-    is_short = st.radio("Video Type", ["Normal Video", "Short"])
+    subscribers = st.number_input("Channel Subscribers", 0, value=10000)
+    upload_day = st.selectbox("Upload Day", ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"])
+    monthly_videos = st.slider("Videos Uploaded This Month", 1, 60, 8)
 
 with col3:
-    thumbnail_quality = st.slider("Thumbnail Quality (Manual)", 0.0, 1.0, 0.6)
-    video_minutes = st.number_input("Video Length (Minutes)", min_value=0, value=5)
-    video_seconds = st.number_input("Video Length (Seconds)", min_value=0, max_value=59, value=0)
-
-video_length_sec = video_minutes * 60 + video_seconds
-
-# ---------------- THUMBNAIL UPLOAD ----------------
-st.subheader("🖼 Thumbnail Upload (Optional)")
-thumbnail = st.file_uploader("Upload Thumbnail", type=["png", "jpg", "jpeg"])
-
-if thumbnail:
-    image = Image.open(thumbnail)
-    st.image(image, caption="Uploaded Thumbnail", width="stretch")
+    thumbnail_quality = st.slider("Thumbnail Quality", 0.0, 1.0, 0.6)
+    consistency = st.slider("Channel Consistency", 0.0, 1.0, 0.7)
+    is_short = st.radio("Video Type", ["Normal", "Short"])
 
 # ---------------- TITLE ANALYSIS ----------------
 emotional_words_list = [
-    "amazing", "shocking", "insane", "crazy", "secret",
-    "unbelievable", "best", "worst", "warning", "hidden"
+    "amazing","shocking","insane","crazy","secret",
+    "unbelievable","best","worst","warning"
 ]
 
 title_words = title.lower().split()
-title_length = len(title_words)
 emotional_words = sum(1 for w in title_words if w in emotional_words_list)
+title_length = len(title_words)
 
-st.markdown(f"""
-- **Title Words:** {title_length}
-- **Emotional Words Detected:** {emotional_words}
-""")
-
-# ---------------- PREDICT BUTTON ----------------
+# ---------------- PREDICT ----------------
 st.markdown("<br>", unsafe_allow_html=True)
-predict = st.button("🚀 Predict Virality", width="stretch")
 
-# ---------------- PREDICTION ----------------
-if predict:
-    payload = {
-        "title_length": title_length,
-        "emotional_words": emotional_words,
-        "video_length_sec": video_length_sec,
-        "upload_hour": upload_hour,
-        "upload_day": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].index(upload_day),
-        "thumbnail_quality": thumbnail_quality,
-        "channel_subscribers": subscribers,
-        "monthly_uploads": monthly_uploads,
-        "is_short": 1 if is_short == "Short" else 0
-    }
+if st.button("🚀 Predict Virality", use_container_width=True):
+    features = np.array([[
+        title_length,
+        emotional_words,
+        video_length,
+        upload_hour,
+        ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].index(upload_day),
+        thumbnail_quality,
+        subscribers,
+        monthly_videos,
+        consistency,
+        1 if is_short == "Short" else 0
+    ]])
 
-    try:
-        res = requests.post(BACKEND_URL, json=payload)
-        score = int(res.json()["virality_score"])
+    score = int(np.clip(model.predict(features)[0], 0, 100))
 
-        # ---------------- SPEEDOMETER ----------------
-        fig = go.Figure(go.Indicator(
-            mode="gauge+number",
-            value=score,
-            number={"suffix": "%"},  # 🔥 FIX HERE
-            gauge={
-                "axis": {"range": [0, 100]},
-                "bar": {"color": "white"},
-                "steps": [
-                    {"range": [0, 40], "color": "#ff4d4d"},
-                    {"range": [40, 70], "color": "#ffcc00"},
-                    {"range": [70, 100], "color": "#00e676"}
-                ]
-            }
-        ))
+    # ---------------- GAUGE ----------------
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number",
+        value=score,
+        number={"suffix": "%"},
+        gauge={
+            "axis": {"range": [0, 100]},
+            "bar": {"color": "white"},
+            "steps": [
+                {"range": [0, 40], "color": "red"},
+                {"range": [40, 70], "color": "gold"},
+                {"range": [70, 100], "color": "green"}
+            ],
+        }
+    ))
 
-        fig.update_layout(
-            paper_bgcolor="#0e1117",
-            font={"color": "white"}
-        )
+    fig.update_layout(
+        paper_bgcolor="#0e1117",
+        font={"color": "white"}
+    )
 
-        st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch")
 
-        # ---------------- RECOMMENDATIONS ----------------
-        st.subheader("💡 Recommendations")
+    # ---------------- FEEDBACK ----------------
+    st.subheader("💡 Recommendation")
 
-        if score < 40:
-            st.error("Improve title emotion, thumbnail quality, and posting strategy.")
-        elif score < 70:
-            st.warning("Good potential — refine title and increase consistency.")
-        else:
-            st.success("High virality potential 🚀 Keep it up!")
-
-    except Exception as e:
-        st.error(f"❌ Backend connection failed: {e}")
+    if score < 40:
+        st.error("Low virality potential. Improve title & thumbnail.")
+    elif score < 70:
+        st.warning("Moderate potential. Improve consistency & emotions.")
+    else:
+        st.success("High virality potential! 🚀")
